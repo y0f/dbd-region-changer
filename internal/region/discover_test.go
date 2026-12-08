@@ -3,6 +3,7 @@ package region
 import (
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestDiscoverKeepsBuiltinAndAnsweringExtras(t *testing.T) {
@@ -40,6 +41,28 @@ func TestDiscoverRetriesLostProbe(t *testing.T) {
 	if !containsCode(live, "eu-north-1") {
 		t.Errorf("region dropped after one lost probe (calls=%d)", calls)
 	}
+}
+
+// A region whose beacon never answers holds up the whole list, so its probe
+// attempts must wait out their timeouts together, not one after another.
+func TestDiscoverProbesAttemptsConcurrently(t *testing.T) {
+	started := make(chan struct{}, probeAttempts)
+	all := make(chan struct{})
+	go func() {
+		for range probeAttempts {
+			<-started
+		}
+		close(all)
+	}()
+	Discover([]string{"xx-dead-1"}, func(Server) bool {
+		started <- struct{}{}
+		select {
+		case <-all: // every attempt is in flight at once
+		case <-time.After(2 * time.Second):
+			t.Error("probe attempts ran one after another")
+		}
+		return false
+	})
 }
 
 // A leftover firewall block from a previous session lets only the previously

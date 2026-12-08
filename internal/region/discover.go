@@ -32,11 +32,7 @@ func Discover(codes []string, probe func(Server) bool) []Server {
 	for _, c := range toProbe {
 		go func(c string) {
 			s := Server{Code: c, Pretty: PrettyName(c)}
-			ok := false
-			for i := 0; i < probeAttempts && !ok; i++ {
-				ok = probe(s)
-			}
-			ch <- res{s, ok}
+			ch <- res{s, probeAny(s, probe)}
 		}(c)
 	}
 	out := Builtin()
@@ -47,6 +43,22 @@ func Discover(codes []string, probe func(Server) bool) []Server {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
 	return out
+}
+
+// probeAny runs every attempt at once and reports whether any answered. A
+// beacon that never answers then costs one probe timeout, not one per attempt,
+// and the whole region list waits on the slowest region.
+func probeAny(s Server, probe func(Server) bool) bool {
+	answers := make(chan bool, probeAttempts)
+	for range probeAttempts {
+		go func() { answers <- probe(s) }()
+	}
+	for range probeAttempts {
+		if <-answers {
+			return true
+		}
+	}
+	return false
 }
 
 var prettyNames = map[string]string{
