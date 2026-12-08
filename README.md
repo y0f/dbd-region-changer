@@ -33,6 +33,9 @@ are modified. Matchmaking remains controlled by DBD, so a particular server is n
 run it and click through. It adds DBD Region Changer to the Start menu, and uninstalling it from
 Windows Settings also removes any region lock it left in place.
 
+If Windows shows *Windows protected your PC*, click **More info**, then **Run anyway**: the app
+is not code-signed.
+
 Prefer no installer? Every [release](https://github.com/y0f/dbd-region-changer/releases/latest) also
 has the plain program for Windows and Linux. Each release from 1.0.1 on ships a `SHA256SUMS` file
 to verify the download.
