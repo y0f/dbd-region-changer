@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"github.com/y0f/dbd-region-changer/internal/applog"
 	"github.com/y0f/dbd-region-changer/internal/banner"
@@ -34,6 +35,7 @@ func main() {
 		banner.Print(os.Stderr)
 	}
 	logger.Info("starting", "version", version.Current.Display())
+	crashLog := keepCrashTrace(logger)
 
 	lock, lerr := singleinstance.Acquire(singleinstance.DefaultName)
 	if lerr != nil {
@@ -43,6 +45,7 @@ func main() {
 		if lock.IsRunning() && !force {
 			logger.Info("duplicate process detected")
 			ui.FatalDialog("Duplicate processes", "Another process is running")
+			removeCrashLog(crashLog)
 			return
 		}
 	}
@@ -52,6 +55,38 @@ func main() {
 	}
 
 	ui.New(logger).Run()
+	removeCrashLog(crashLog)
+}
+
+// keepCrashTrace sends the trace of a fatal panic to a file in the temp dir.
+// A GUI build has no console to print it to, and the log cannot hold it: the
+// deferred logger.Close removes the log directory while the panic unwinds.
+// Each run gets its own file, so a relaunch or a second instance never
+// overwrites an earlier crash, and a clean exit removes only its own.
+func keepCrashTrace(logger *applog.Logger) string {
+	f, err := os.CreateTemp("", "dbdregion-crash-*.log")
+	if err != nil {
+		logger.Warn("crash log unavailable", "err", err)
+		return ""
+	}
+	defer f.Close() // SetCrashOutput keeps its own copy of the file
+	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+		logger.Warn("crash log unavailable", "err", err)
+		os.Remove(f.Name())
+		return ""
+	}
+	logger.Info("crash log armed", "path", f.Name())
+	return f.Name()
+}
+
+// removeCrashLog stops crash output and deletes the file; it is not deferred,
+// because deferred calls also run while a panic unwinds.
+func removeCrashLog(path string) {
+	if path == "" {
+		return
+	}
+	debug.SetCrashOutput(nil, debug.CrashOptions{})
+	os.Remove(path)
 }
 
 func parseFlags(args []string) (debug, force bool) {

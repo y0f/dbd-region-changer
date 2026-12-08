@@ -29,14 +29,19 @@ are modified. Matchmaking remains controlled by DBD, so a particular server is n
 
 ## Download
 
-Single binary, no installer, on the [releases](https://github.com/y0f/dbd-region-changer/releases/latest)
-page. Each release from 1.0.1 on ships a `SHA256SUMS` file to verify the download.
+**Windows:** [download the installer](https://github.com/y0f/dbd-region-changer/releases/latest/download/dbdregion-setup-windows-amd64.exe),
+run it and click through. It adds DBD Region Changer to the Start menu, and uninstalling it from
+Windows Settings also removes any region lock it left in place.
+
+Prefer no installer? Every [release](https://github.com/y0f/dbd-region-changer/releases/latest) also
+has the plain program for Windows and Linux. Each release from 1.0.1 on ships a `SHA256SUMS` file
+to verify the download.
 
 ## Windows and Linux support
 
 | Platform | Download | Requirements |
 |---|---|---|
-| Windows x64 | `dbdregion-windows-amd64.exe` | Administrator access for Windows Firewall |
+| Windows x64 | `dbdregion-setup-windows-amd64.exe` (installer) or `dbdregion-windows-amd64.exe` | Administrator access for Windows Firewall |
 | Linux x86-64 | `dbdregion-linux-amd64` | glibc 2.34+, X11 or XWayland, OpenGL, iptables/ip6tables, and pkexec with a polkit authentication agent |
 
 The tool runs natively on Linux. Dead by Daylight itself runs through Proton; Behaviour confirms
@@ -78,6 +83,10 @@ Canada (Central), Frankfurt, Ireland, London, Sao Paulo, N. Virginia, Ohio, N. C
 Set Server needs admin rights to add firewall rules. If it errors: accept the elevation prompt,
 make sure DBD is fully closed, and on Windows check that Controlled Folder Access or your antivirus
 isn't blocking it.
+
+If the app closes right after you start it, it saves what went wrong in a `dbdregion-crash-….log` file in
+your temp folder (`%TEMP%` on Windows, `$TMPDIR` or `/tmp` on Linux). Attach that file to an
+[issue](https://github.com/y0f/dbd-region-changer/issues).
 
 ## How it works
 
