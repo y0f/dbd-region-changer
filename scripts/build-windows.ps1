@@ -57,7 +57,8 @@ $iscc = @(
     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if ($iscc) {
-    $setupVer = if ($ver) { $ver } else { "0.0.0" }
+    # Off a tag, use the version the exe itself carries.
+    $setupVer = if ($ver) { $ver } else { (Get-Content build/versioninfo.json -Raw | ConvertFrom-Json).StringFileInfo.ProductVersion }
     Invoke-Native $iscc /Q "/DAppVersion=$setupVer" build/installer.iss
     Write-Host "Built dist/dbdregion-setup.exe"
 } else {
