@@ -71,12 +71,17 @@ jobs:
         run: go test -race ./...
       - name: Vet
         run: go vet ./...
+      - name: Install Inno Setup (installer)
+        run: choco install innosetup --no-progress -y
       - name: Build Windows package
         run: |
           ./scripts/build-windows.ps1
           Move-Item dist/dbdregion.exe dist/dbdregion-windows-amd64.exe
+          Move-Item dist/dbdregion-setup.exe dist/dbdregion-setup-windows-amd64.exe
       - uses: actions/upload-artifact@v7
         with:
           name: dbdregion-windows-amd64
-          path: dist/dbdregion-windows-amd64.exe
+          path: |
+            dist/dbdregion-windows-amd64.exe
+            dist/dbdregion-setup-windows-amd64.exe
           if-no-files-found: error

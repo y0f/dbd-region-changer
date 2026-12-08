@@ -48,3 +48,18 @@ Invoke-Native go build -ldflags $ldflags -trimpath -o dist/dbdregion.exe ./cmd/d
 $hash = (Get-FileHash dist/dbdregion.exe -Algorithm SHA256).Hash
 Set-Content -Path dist/dbdregion.exe_sha256checksum.txt -Value $hash -Encoding utf8
 Write-Host "Built dist/dbdregion.exe  SHA256=$hash"
+
+# Installer for people who just want to click Next (Inno Setup 6). CI installs
+# it; locally it is optional: winget install JRSoftware.InnoSetup
+$iscc = @(
+    (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source,
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if ($iscc) {
+    $setupVer = if ($ver) { $ver } else { "0.0.0" }
+    Invoke-Native $iscc /Q "/DAppVersion=$setupVer" build/installer.iss
+    Write-Host "Built dist/dbdregion-setup.exe"
+} else {
+    Write-Host "Inno Setup not found; skipped dist/dbdregion-setup.exe"
+}
