@@ -4,7 +4,7 @@ package firewall
 
 import (
 	"errors"
-	"os/exec"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,185 +12,223 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// call is one recorded firewall change.
-type call struct {
-	op  string // add, remove or rename
-	env map[string]string
+// op is one recorded rule change.
+type op struct {
+	kind, name, to, program string
+	addrs                   []string
 }
 
-// fakeFirewall records every change instead of running it, failing adds when
-// failAdd is set, so no real firewall rule is touched.
-func fakeFirewall(t *testing.T, failAdd bool) *[]call {
+// fakeStore records every change instead of making it, so no real firewall
+// rule is touched.
+type fakeStore struct {
+	ops      []op
+	readyErr error
+	addErr   error
+	removeFn func(name string) error
+}
+
+func (f *fakeStore) ready() error { return f.readyErr }
+func (f *fakeStore) add(name, program string, addrs []string) error {
+	f.ops = append(f.ops, op{kind: "add", name: name, program: program, addrs: addrs})
+	return f.addErr
+}
+func (f *fakeStore) remove(name string) error {
+	f.ops = append(f.ops, op{kind: "remove", name: name})
+	if f.removeFn != nil {
+		return f.removeFn(name)
+	}
+	return nil
+}
+func (f *fakeStore) rename(from, to string) error {
+	f.ops = append(f.ops, op{kind: "rename", name: from, to: to})
+	return nil
+}
+
+func useFake(t *testing.T) *fakeStore {
 	t.Helper()
-	var calls []call
-	oldRun, oldDelete := runScript, deleteRules
-	runScript = func(script string, env ...string) error {
-		c := call{env: map[string]string{}}
-		for _, kv := range env {
-			k, v, _ := strings.Cut(kv, "=")
-			c.env[k] = v
-		}
-		switch script {
-		case addScript:
-			c.op = "add"
-		case renameScript:
-			c.op = "rename"
-		case removeScript:
-			c.op = "remove"
-		}
-		calls = append(calls, c)
-		if failAdd && c.op == "add" {
-			return errors.New("add refused")
-		}
-		return nil
-	}
-	deleteRules = func(names ...string) error {
-		calls = append(calls, call{op: "remove", env: map[string]string{"DBD_FW_NAMES": strings.Join(names, ";")}})
-		return nil
-	}
-	t.Cleanup(func() { runScript, deleteRules = oldRun, oldDelete })
-	return &calls
+	f := &fakeStore{}
+	old := store
+	store = f
+	t.Cleanup(func() { store = old })
+	return f
 }
 
-func removesLive(c call) bool {
-	if c.op != "remove" {
-		return false
-	}
-	for _, n := range strings.Split(c.env["DBD_FW_NAMES"], ";") {
-		if n == ruleName {
-			return true
-		}
-	}
-	return false
-}
-
-// The elevated process must run the system PowerShell, never one found on PATH.
-func TestPowerShellIgnoresPath(t *testing.T) {
-	sys, err := windows.GetSystemDirectory()
-	if err != nil {
+// game returns an existing file standing in for the game exe.
+func game(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "DeadByDaylight-EGS-Shipping.exe")
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(sys, "WindowsPowerShell", "v1.0", "powershell.exe"); !strings.EqualFold(powershellPath, want) {
-		t.Fatalf("powershellPath = %q, want %q", powershellPath, want)
-	}
-}
-
-// Every script must parse, or each change fails on every machine.
-func TestScriptsParse(t *testing.T) {
-	for name, script := range map[string]string{"add": addScript, "remove": removeScript, "rename": renameScript} {
-		check := "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:DBD_FW_SCRIPT, [ref]$null, [ref]$e); if ($e) { $e; exit 1 }"
-		cmd := exec.Command(powershellPath, "-NoProfile", "-NonInteractive", "-Command", check)
-		cmd.Env = append(cmd.Environ(), "DBD_FW_SCRIPT="+script)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Errorf("%s script does not parse: %v: %s", name, err, out)
-		}
-	}
-}
-
-// A failure must carry what the firewall said, not only an exit code.
-func TestRunScriptReportsOutput(t *testing.T) {
-	err := runScript("[Console]::Error.WriteLine('rule refused'); exit 1")
-	if err == nil || !strings.Contains(err.Error(), "rule refused") {
-		t.Fatalf("runScript = %v", err)
-	}
-}
-
-func TestRemoveReportsUnavailablePowerShell(t *testing.T) {
-	old := powershellPath
-	powershellPath = filepath.Join(t.TempDir(), "missing.exe")
-	t.Cleanup(func() { powershellPath = old })
-	if err := deleteRules(ruleName); err == nil {
-		t.Fatal("missing removal tool reported success")
-	}
+	return p
 }
 
 // A failed add must leave the previous block in place.
 func TestApplyKeepsOldRulesWhenAddFails(t *testing.T) {
-	calls := fakeFirewall(t, true)
-	if err := Apply(`C:\fake\DeadByDaylight.exe`, []string{"192.0.2.1", "192.0.2.2"}); !errors.Is(err, ErrNotRun) {
+	f := useFake(t)
+	f.addErr = describe("add firewall rule", 0x80004005, "refused")
+	if err := Apply(game(t), []string{"192.0.2.1", "192.0.2.2"}); !errors.Is(err, ErrNotRun) {
 		t.Fatalf("want unchanged block, got %v", err)
 	}
-	for _, c := range *calls {
-		if removesLive(c) {
-			t.Fatalf("old rules removed although the replacement failed: %v", c)
+	for _, o := range f.ops {
+		if o.kind == "remove" && o.name == ruleName {
+			t.Fatalf("old rules removed although the replacement failed: %v", f.ops)
 		}
-		if c.op == "add" && c.env["DBD_FW_NAME"] != pendingRuleName {
-			t.Fatalf("added directly to the live rule name: %v", c)
+		if o.kind == "add" && o.name != pendingRuleName {
+			t.Fatalf("added directly to the live rule name: %v", o)
 		}
 	}
 }
 
-func TestClearReportsDeleteFailure(t *testing.T) {
-	fakeFirewall(t, false)
+func TestApplyStagesThenSwaps(t *testing.T) {
+	f := useFake(t)
+	if err := Apply(game(t), []string{"192.0.2.1", "2001:db8::1"}); err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, o := range f.ops {
+		kinds = append(kinds, o.kind+" "+o.name)
+	}
+	want := []string{"remove " + pendingRuleName, "add " + pendingRuleName, "remove " + ruleName, "rename " + pendingRuleName}
+	if strings.Join(kinds, "|") != strings.Join(want, "|") {
+		t.Fatalf("ops = %q, want %q", kinds, want)
+	}
+	if got := strings.Join(f.ops[1].addrs, ","); got != "192.0.2.1,2001:db8::1" {
+		t.Errorf("addresses = %q", got)
+	}
+	if f.ops[3].to != ruleName {
+		t.Errorf("renamed to %q", f.ops[3].to)
+	}
+}
+
+// Nothing may change when the firewall could not enforce the block anyway.
+func TestApplyChecksFirewallFirst(t *testing.T) {
+	f := useFake(t)
+	f.readyErr = errors.New("Windows Firewall is turned off for the public network")
+	if err := Apply(game(t), []string{"192.0.2.1"}); !errors.Is(err, ErrNotRun) || !strings.Contains(err.Error(), "turned off") {
+		t.Fatalf("Apply = %v", err)
+	}
+	if len(f.ops) != 0 {
+		t.Fatalf("changed the firewall: %v", f.ops)
+	}
+}
+
+func TestClearReportsRemoveFailure(t *testing.T) {
+	f := useFake(t)
 	want := errors.New("access denied")
-	deleteRules = func(...string) error { return want }
+	f.removeFn = func(string) error { return want }
 	if err := Clear(); !errors.Is(err, want) {
 		t.Fatalf("Clear = %v", err)
 	}
-	if err := Apply(`C:\fake\game.exe`, []string{"192.0.2.1"}); !errors.Is(err, want) {
+	if err := Apply(game(t), []string{"192.0.2.1"}); !errors.Is(err, want) {
 		t.Fatalf("Apply = %v", err)
 	}
 }
 
-func TestAddRequiresProgram(t *testing.T) {
-	fakeFirewall(t, false)
-	for _, program := range []string{"", "game.exe"} {
-		if err := Add(program, []string{"192.0.2.1"}); err == nil {
-			t.Fatalf("accepted unscoped rule: %q", program)
+// An empty or malformed entry would become "every address" or a refused rule.
+func TestPrepareRejectsBadInput(t *testing.T) {
+	useFake(t)
+	exe := game(t)
+	for name, c := range map[string]struct {
+		program string
+		ips     []string
+	}{
+		"no program":       {"", []string{"192.0.2.1"}},
+		"relative program": {"game.exe", []string{"192.0.2.1"}},
+		"missing program":  {filepath.Join(t.TempDir(), "gone.exe"), []string{"192.0.2.1"}},
+		"folder program":   {t.TempDir(), []string{"192.0.2.1"}},
+		"empty address":    {exe, []string{"192.0.2.1", ""}},
+		"bad address":      {exe, []string{"192.0.2.1,192.0.2.2"}},
+	} {
+		if err := Add(c.program, c.ips); err == nil {
+			t.Errorf("%s: accepted", name)
 		}
+		if err := Apply(c.program, c.ips); !errors.Is(err, ErrNotRun) {
+			t.Errorf("%s: Apply = %v, want ErrNotRun", name, err)
+		}
+	}
+	if err := Add(exe, []string{"198.51.100.0/24", "2001:db8::/32"}); err != nil {
+		t.Errorf("prefixes refused: %v", err)
 	}
 }
 
 // The file picker returns forward slashes; rules need the Windows form.
 func TestAddUsesWindowsPath(t *testing.T) {
-	calls := fakeFirewall(t, false)
-	if err := Add("D:/Program Files/Epic Games/DeadByDaylight-EGS-Shipping.exe", []string{"192.0.2.1"}); err != nil {
+	f := useFake(t)
+	exe := game(t)
+	if err := Add(filepath.ToSlash(exe), []string{"192.0.2.1"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := (*calls)[0].env["DBD_FW_PROGRAM"]; got != `D:\Program Files\Epic Games\DeadByDaylight-EGS-Shipping.exe` {
-		t.Fatalf("program = %q", got)
+	if got := f.ops[0].program; got != exe || strings.Contains(got, "/") {
+		t.Fatalf("program = %q, want %q", got, exe)
 	}
 }
 
 func TestAddChunksAddresses(t *testing.T) {
-	calls := fakeFirewall(t, false)
+	f := useFake(t)
 	ips := make([]string, maxCIDRsPerRule+1)
 	for i := range ips {
 		ips[i] = "192.0.2.1"
 	}
 	ips[len(ips)-1] = "2001:db8::1"
-	if err := Add(`C:\fake\game.exe`, ips); err != nil {
+	if err := Add(game(t), ips); err != nil {
 		t.Fatal(err)
 	}
-	groups := strings.Split((*calls)[0].env["DBD_FW_ADDRS"], ";")
-	if len(groups) != 2 || groups[1] != "2001:db8::1" || strings.Count(groups[0], ",") != maxCIDRsPerRule-1 {
-		t.Fatalf("groups = %d, last %q", len(groups), groups[len(groups)-1])
+	if len(f.ops) != 2 || len(f.ops[0].addrs) != maxCIDRsPerRule || f.ops[1].addrs[0] != "2001:db8::1" {
+		t.Fatalf("ops = %d", len(f.ops))
 	}
 }
 
-func TestApplyStagesThenSwaps(t *testing.T) {
-	calls := fakeFirewall(t, false)
-	if err := Apply(`C:\fake\DeadByDaylight.exe`, []string{"192.0.2.1", "2001:db8::1"}); err != nil {
-		t.Fatal(err)
+// A refusal that will not change is reported at once, not retried.
+func TestAddRetriesOnlyTransientFailures(t *testing.T) {
+	f := useFake(t)
+	f.addErr = describe("add firewall rule", eAccessDenied, "")
+	err := Add(game(t), []string{"192.0.2.1"})
+	if len(f.ops) != 1 || err == nil || !strings.Contains(err.Error(), "administrator") {
+		t.Fatalf("ops = %d, err = %v", len(f.ops), err)
 	}
-	addAt, delAt, renameAt := -1, -1, -1
-	for i, c := range *calls {
-		switch {
-		case c.op == "add":
-			addAt = i
-			if c.env["DBD_FW_ADDRS"] != "192.0.2.1,2001:db8::1" {
-				t.Errorf("add addresses = %q", c.env["DBD_FW_ADDRS"])
-			}
-		case removesLive(c):
-			delAt = i
-		case c.op == "rename":
-			renameAt = i
-			if c.env["DBD_FW_FROM"] != pendingRuleName || c.env["DBD_FW_TO"] != ruleName {
-				t.Errorf("rename = %v", c.env)
-			}
+	f.ops, f.addErr = nil, describe("add firewall rule", 0x80004005, "")
+	if err := Add(game(t), []string{"192.0.2.1"}); err == nil || len(f.ops) != 3 {
+		t.Fatalf("ops = %d, err = %v", len(f.ops), err)
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	for code, want := range map[uint32]string{
+		eAccessDenied: "run the app as administrator",
+		eNoEndpoints:  "service is not running",
+		0x80070057:    "bad value (0x80070057)",
+	} {
+		if got := describe("x", code, "bad value").Error(); !strings.Contains(got, want) {
+			t.Errorf("describe(%#x) = %q, want %q", code, got, want)
 		}
 	}
-	if addAt < 0 || delAt < addAt || renameAt < delAt {
-		t.Fatalf("want add, remove old, rename in order; calls: %v", *calls)
+	if got := describe("x", 0x80004005, "<nil>").Error(); !strings.Contains(got, "Windows Firewall refused") {
+		t.Errorf("empty description: %q", got)
+	}
+}
+
+// The real COM API, read only: works unelevated, and an absent rule is not an
+// error.
+func TestComReadsUnelevated(t *testing.T) {
+	if err := (comStore{}).remove("DBD Region Changer test rule that does not exist"); err != nil {
+		t.Fatalf("remove of an absent rule: %v", err)
+	}
+	if err := (comStore{}).rename("DBD Region Changer test rule that does not exist", "x"); err != nil {
+		t.Fatalf("rename of an absent rule: %v", err)
+	}
+	if err := (comStore{}).ready(); err != nil {
+		t.Logf("firewall not ready on this machine: %v", err)
+	}
+}
+
+// Without elevation the firewall refuses the add; the message must say why.
+func TestComAddUnelevated(t *testing.T) {
+	if windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("elevated: this would add a real rule")
+	}
+	err := (comStore{}).add("DBD Region Changer test", `C:\Windows\notepad.exe`, []string{"192.0.2.1"})
+	if err == nil || !strings.Contains(err.Error(), "administrator") {
+		t.Fatalf("add = %v", err)
 	}
 }

@@ -5,6 +5,7 @@ go 1.26.11
 require (
 	fyne.io/fyne/v2 v2.8.2
 	github.com/Masterminds/semver/v3 v3.5.0
+	github.com/go-ole/go-ole v1.3.0
 	github.com/gofrs/flock v0.13.2
 	github.com/prometheus-community/pro-bing v0.9.1
 	golang.org/x/image v0.48.0
