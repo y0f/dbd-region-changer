@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -47,12 +48,9 @@ func Apply(program string, ips []string) error {
 	if err := deleteRules(ruleName); err != nil {
 		return err
 	}
-	if _, err := runNetsh("advfirewall", "firewall", "set", "rule",
-		"name="+pendingRuleName, "new", "name="+ruleName); err != nil {
-		// The new block is active under the staging name; Clear removes both.
-		return err
-	}
-	return nil
+	// If this fails the new block is active under the staging name; Clear
+	// removes both.
+	return runScript(renameScript, "DBD_FW_FROM="+pendingRuleName, "DBD_FW_TO="+ruleName)
 }
 
 // Add appends outbound block rules for ips WITHOUT clearing existing rules.
@@ -62,24 +60,30 @@ func Add(program string, ips []string) error {
 }
 
 func add(name, program string, ips []string) error {
-	if program == "" || !filepath.IsAbs(program) {
+	if program == "" {
 		return errors.New("an absolute game executable path is required")
 	}
+	// A path from the file picker uses forward slashes, which the firewall
+	// does not match against the running exe.
+	program = filepath.Clean(program)
+	if !filepath.IsAbs(program) {
+		return errors.New("an absolute game executable path is required")
+	}
+	groups := make([]string, 0, len(ips)/maxCIDRsPerRule+1)
 	for _, group := range chunk(ips, maxCIDRsPerRule) {
-		args := []string{
-			"advfirewall", "firewall", "add", "rule",
-			"name=" + name,
-			"dir=out", "action=block", "enable=yes",
-			"remoteip=" + strings.Join(group, ","),
+		groups = append(groups, strings.Join(group, ","))
+	}
+	env := []string{"DBD_FW_NAME=" + name, "DBD_FW_PROGRAM=" + program, "DBD_FW_ADDRS=" + strings.Join(groups, ";")}
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(300 * time.Millisecond)
 		}
-		if program != "" {
-			args = append(args, "program="+program)
-		}
-		if err := addWithRetry(args); err != nil {
-			return err
+		if err = runScript(addScript, env...); err == nil {
+			return nil
 		}
 	}
-	return nil
+	return err
 }
 
 // Clear removes all rules this tool created.
@@ -87,70 +91,69 @@ func Clear() error {
 	return deleteRules(ruleName, pendingRuleName)
 }
 
-// COM distinguishes an absent rule from access denied; netsh reports both as
-// exit code 1 with localized text. Remove each matching rule, including chunks
-// that share a name, without swallowing permission or service failures.
-var deleteRules = removeWindowsRules
+// Rules are changed through the firewall's COM API rather than netsh: netsh
+// reports most failures as a bare exit code 1, and its argument parsing
+// rejected valid rules on some systems. Values reach the scripts through the
+// environment, never inside the script text, so no path or address can be
+// read as code. Each rule covers every profile (domain, private and public).
+const (
+	scriptHead = "$ErrorActionPreference = 'Stop'; try { $rules = (New-Object -ComObject HNetCfg.FwPolicy2).Rules; "
+	scriptTail = " } catch { [Console]::Error.WriteLine($_); exit 1 }"
 
-func removeWindowsRules(names ...string) error {
-	quoted := make([]string, len(names))
-	for i, name := range names {
-		quoted[i] = "'" + strings.ReplaceAll(name, "'", "''") + "'"
-	}
-	script := "$ErrorActionPreference = 'Stop'; try { " +
-		"$rules = (New-Object -ComObject HNetCfg.FwPolicy2).Rules; " +
-		"$names = @(" + strings.Join(quoted, ",") + "); " +
+	addScript = scriptHead +
+		"foreach ($addrs in $env:DBD_FW_ADDRS.Split(';')) { " +
+		"$r = New-Object -ComObject HNetCfg.FWRule; " +
+		"$r.Name = $env:DBD_FW_NAME; $r.ApplicationName = $env:DBD_FW_PROGRAM; " +
+		"$r.Direction = 2; $r.Action = 0; $r.Profiles = 2147483647; " +
+		"$r.RemoteAddresses = $addrs; $r.Enabled = $true; $rules.Add($r) }" +
+		scriptTail
+
+	removeScript = scriptHead +
+		"$names = $env:DBD_FW_NAMES.Split(';'); " +
 		"@($rules | Where-Object { $names -contains $_.Name }) | ForEach-Object { $rules.Remove($_.Name) }" +
-		" } catch { [Console]::Error.WriteLine($_); exit 1 }"
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, powershellPath, "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("remove firewall rules: %w: %s", err, strings.TrimSpace(string(out)))
+		scriptTail
+
+	renameScript = scriptHead +
+		"@($rules | Where-Object { $_.Name -eq $env:DBD_FW_FROM }) | ForEach-Object { $_.Name = $env:DBD_FW_TO }" +
+		scriptTail
+)
+
+// COM distinguishes an absent rule from access denied. Remove each matching
+// rule, including chunks that share a name, without swallowing permission or
+// service failures. Tests replace it.
+var deleteRules = func(names ...string) error {
+	if err := runScript(removeScript, "DBD_FW_NAMES="+strings.Join(names, ";")); err != nil {
+		return fmt.Errorf("remove firewall rules: %w", err)
 	}
 	return nil
 }
 
-// addWithRetry works around transient "Windows Defender Firewall error (0x2)"
-// hiccups by retrying a few times.
-func addWithRetry(args []string) error {
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			time.Sleep(300 * time.Millisecond)
-		}
-		if _, err := runNetsh(args...); err == nil {
-			return nil
-		} else {
-			lastErr = err
-		}
-	}
-	return lastErr
-}
-
-// netshPath is netsh.exe in the system directory. It is not looked up on PATH:
-// this process runs elevated, so a user-writable PATH entry must not be able to
-// supply the binary. Tests point it at a fake.
-var netshPath = func() string {
+// powershellPath is Windows PowerShell in the system directory. It is not
+// looked up on PATH: this process runs elevated, so a user-writable PATH entry
+// must not be able to supply the binary.
+var powershellPath = func() string {
 	dir, err := windows.GetSystemDirectory()
 	if err != nil {
 		dir = `C:\Windows\System32`
 	}
-	return filepath.Join(dir, "netsh.exe")
+	return filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
 }()
 
-var powershellPath = filepath.Join(filepath.Dir(netshPath), "WindowsPowerShell", "v1.0", "powershell.exe")
-
-func runNetsh(args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+// runScript runs one firewall script with env added to the environment. Tests
+// replace it.
+var runScript = func(script string, env ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, netshPath, args...)
+	cmd := exec.CommandContext(ctx, powershellPath, "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Env = append(os.Environ(), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("netsh %v failed: %v: %s", args, err, strings.TrimSpace(string(out)))
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = "no output"
+		}
+		return fmt.Errorf("windows firewall: %v: %s", err, msg)
 	}
-	return string(out), nil
+	return nil
 }

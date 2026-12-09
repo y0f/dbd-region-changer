@@ -345,7 +345,7 @@ func (a *App) onSetDBDPath() {
 			return
 		}
 		defer rc.Close()
-		path := rc.URI().Path()
+		path := filepath.Clean(rc.URI().Path())
 		if serr := a.setDBDPath(path); serr != nil {
 			a.log.Warn("dbd path rejected", "path", path, "err", serr)
 			dialog.NewError(serr, a.win).Show()
