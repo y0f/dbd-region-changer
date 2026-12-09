@@ -4,8 +4,7 @@ package firewall
 
 import (
 	"errors"
-	"fmt"
-	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,89 +12,116 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// fakeNetsh points netshPath at a netsh.bat that logs each call and exits 1 for
-// "add" when failAdd is set, so no real firewall rule is touched.
-func fakeNetsh(t *testing.T, failAdd bool) (logf string) {
+// call is one recorded firewall change.
+type call struct {
+	op  string // add, remove or rename
+	env map[string]string
+}
+
+// fakeFirewall records every change instead of running it, failing adds when
+// failAdd is set, so no real firewall rule is touched.
+func fakeFirewall(t *testing.T, failAdd bool) *[]call {
 	t.Helper()
-	dir := t.TempDir()
-	logf = filepath.Join(dir, "calls.log")
-	bat := "@echo off\r\necho %* >> \"" + logf + "\"\r\n"
-	if failAdd {
-		bat += "if \"%3\"==\"add\" exit /b 1\r\n"
-	}
-	bat += "exit /b 0\r\n"
-	if err := os.WriteFile(filepath.Join(dir, "netsh.bat"), []byte(bat), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old, oldDelete := netshPath, deleteRules
-	netshPath = filepath.Join(dir, "netsh.bat")
-	deleteRules = func(names ...string) error {
-		f, err := os.OpenFile(logf, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
+	var calls []call
+	oldRun, oldDelete := runScript, deleteRules
+	runScript = func(script string, env ...string) error {
+		c := call{env: map[string]string{}}
+		for _, kv := range env {
+			k, v, _ := strings.Cut(kv, "=")
+			c.env[k] = v
 		}
-		defer f.Close()
-		for _, name := range names {
-			fmt.Fprintf(f, "delete rule name=%s\"\n", name)
+		switch script {
+		case addScript:
+			c.op = "add"
+		case renameScript:
+			c.op = "rename"
+		case removeScript:
+			c.op = "remove"
+		}
+		calls = append(calls, c)
+		if failAdd && c.op == "add" {
+			return errors.New("add refused")
 		}
 		return nil
 	}
-	t.Cleanup(func() { netshPath, deleteRules = old, oldDelete })
-	return logf
+	deleteRules = func(names ...string) error {
+		calls = append(calls, call{op: "remove", env: map[string]string{"DBD_FW_NAMES": strings.Join(names, ";")}})
+		return nil
+	}
+	t.Cleanup(func() { runScript, deleteRules = oldRun, oldDelete })
+	return &calls
 }
 
-func calls(t *testing.T, logf string) []string {
-	t.Helper()
-	data, _ := os.ReadFile(logf)
-	return strings.Split(strings.TrimSpace(string(data)), "\n")
+func removesLive(c call) bool {
+	if c.op != "remove" {
+		return false
+	}
+	for _, n := range strings.Split(c.env["DBD_FW_NAMES"], ";") {
+		if n == ruleName {
+			return true
+		}
+	}
+	return false
 }
 
-// The elevated process must run the system netsh.exe, never one found earlier
-// on PATH.
-func TestNetshIgnoresPath(t *testing.T) {
+// The elevated process must run the system PowerShell, never one found on PATH.
+func TestPowerShellIgnoresPath(t *testing.T) {
 	sys, err := windows.GetSystemDirectory()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.EqualFold(netshPath, filepath.Join(sys, "netsh.exe")) {
-		t.Fatalf("netshPath = %q, want netsh.exe in %q", netshPath, sys)
-	}
-	dir := t.TempDir()
-	logf := filepath.Join(dir, "calls.log")
-	bat := "@echo off\r\necho %* >> \"" + logf + "\"\r\nexit /b 0\r\n"
-	if err := os.WriteFile(filepath.Join(dir, "netsh.bat"), []byte(bat), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	_, _ = runNetsh("advfirewall", "show", "currentprofile", "state")
-	if _, err := os.Stat(logf); err == nil {
-		t.Fatal("runNetsh ran netsh.bat from PATH")
+	if want := filepath.Join(sys, "WindowsPowerShell", "v1.0", "powershell.exe"); !strings.EqualFold(powershellPath, want) {
+		t.Fatalf("powershellPath = %q, want %q", powershellPath, want)
 	}
 }
 
-// deletesLive reports whether call deletes the live (non-pending) rule set.
-func deletesLive(call string) bool {
-	return strings.Contains(call, "delete rule") && strings.Contains(call, "name="+ruleName+`"`)
+// Every script must parse, or each change fails on every machine.
+func TestScriptsParse(t *testing.T) {
+	for name, script := range map[string]string{"add": addScript, "remove": removeScript, "rename": renameScript} {
+		check := "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:DBD_FW_SCRIPT, [ref]$null, [ref]$e); if ($e) { $e; exit 1 }"
+		cmd := exec.Command(powershellPath, "-NoProfile", "-NonInteractive", "-Command", check)
+		cmd.Env = append(cmd.Environ(), "DBD_FW_SCRIPT="+script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s script does not parse: %v: %s", name, err, out)
+		}
+	}
+}
+
+// A failure must carry what the firewall said, not only an exit code.
+func TestRunScriptReportsOutput(t *testing.T) {
+	err := runScript("[Console]::Error.WriteLine('rule refused'); exit 1")
+	if err == nil || !strings.Contains(err.Error(), "rule refused") {
+		t.Fatalf("runScript = %v", err)
+	}
+}
+
+func TestRemoveReportsUnavailablePowerShell(t *testing.T) {
+	old := powershellPath
+	powershellPath = filepath.Join(t.TempDir(), "missing.exe")
+	t.Cleanup(func() { powershellPath = old })
+	if err := deleteRules(ruleName); err == nil {
+		t.Fatal("missing removal tool reported success")
+	}
 }
 
 // A failed add must leave the previous block in place.
 func TestApplyKeepsOldRulesWhenAddFails(t *testing.T) {
-	logf := fakeNetsh(t, true)
+	calls := fakeFirewall(t, true)
 	if err := Apply(`C:\fake\DeadByDaylight.exe`, []string{"192.0.2.1", "192.0.2.2"}); !errors.Is(err, ErrNotRun) {
 		t.Fatalf("want unchanged block, got %v", err)
 	}
-	for _, c := range calls(t, logf) {
-		if deletesLive(c) {
-			t.Fatalf("old rules deleted although the replacement failed: %q", c)
+	for _, c := range *calls {
+		if removesLive(c) {
+			t.Fatalf("old rules removed although the replacement failed: %v", c)
 		}
-		if strings.Contains(c, "add rule") && !strings.Contains(c, pendingRuleName) {
-			t.Fatalf("added directly to the live rule name: %q", c)
+		if c.op == "add" && c.env["DBD_FW_NAME"] != pendingRuleName {
+			t.Fatalf("added directly to the live rule name: %v", c)
 		}
 	}
 }
 
 func TestClearReportsDeleteFailure(t *testing.T) {
-	fakeNetsh(t, false)
+	fakeFirewall(t, false)
 	want := errors.New("access denied")
 	deleteRules = func(...string) error { return want }
 	if err := Clear(); !errors.Is(err, want) {
@@ -106,17 +132,8 @@ func TestClearReportsDeleteFailure(t *testing.T) {
 	}
 }
 
-func TestRemoveReportsUnavailablePowerShell(t *testing.T) {
-	old := powershellPath
-	powershellPath = filepath.Join(t.TempDir(), "missing.exe")
-	t.Cleanup(func() { powershellPath = old })
-	if err := removeWindowsRules(ruleName); err == nil {
-		t.Fatal("missing removal tool reported success")
-	}
-}
-
 func TestAddRequiresProgram(t *testing.T) {
-	fakeNetsh(t, false)
+	fakeFirewall(t, false)
 	for _, program := range []string{"", "game.exe"} {
 		if err := Add(program, []string{"192.0.2.1"}); err == nil {
 			t.Fatalf("accepted unscoped rule: %q", program)
@@ -124,27 +141,56 @@ func TestAddRequiresProgram(t *testing.T) {
 	}
 }
 
+// The file picker returns forward slashes; rules need the Windows form.
+func TestAddUsesWindowsPath(t *testing.T) {
+	calls := fakeFirewall(t, false)
+	if err := Add("D:/Program Files/Epic Games/DeadByDaylight-EGS-Shipping.exe", []string{"192.0.2.1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*calls)[0].env["DBD_FW_PROGRAM"]; got != `D:\Program Files\Epic Games\DeadByDaylight-EGS-Shipping.exe` {
+		t.Fatalf("program = %q", got)
+	}
+}
+
+func TestAddChunksAddresses(t *testing.T) {
+	calls := fakeFirewall(t, false)
+	ips := make([]string, maxCIDRsPerRule+1)
+	for i := range ips {
+		ips[i] = "192.0.2.1"
+	}
+	ips[len(ips)-1] = "2001:db8::1"
+	if err := Add(`C:\fake\game.exe`, ips); err != nil {
+		t.Fatal(err)
+	}
+	groups := strings.Split((*calls)[0].env["DBD_FW_ADDRS"], ";")
+	if len(groups) != 2 || groups[1] != "2001:db8::1" || strings.Count(groups[0], ",") != maxCIDRsPerRule-1 {
+		t.Fatalf("groups = %d, last %q", len(groups), groups[len(groups)-1])
+	}
+}
+
 func TestApplyStagesThenSwaps(t *testing.T) {
-	logf := fakeNetsh(t, false)
+	calls := fakeFirewall(t, false)
 	if err := Apply(`C:\fake\DeadByDaylight.exe`, []string{"192.0.2.1", "2001:db8::1"}); err != nil {
 		t.Fatal(err)
 	}
-	cs := calls(t, logf)
 	addAt, delAt, renameAt := -1, -1, -1
-	for i, c := range cs {
+	for i, c := range *calls {
 		switch {
-		case strings.Contains(c, "add rule"):
+		case c.op == "add":
 			addAt = i
-			if !strings.Contains(c, "remoteip=192.0.2.1,2001:db8::1") {
-				t.Errorf("add missing addresses: %q", c)
+			if c.env["DBD_FW_ADDRS"] != "192.0.2.1,2001:db8::1" {
+				t.Errorf("add addresses = %q", c.env["DBD_FW_ADDRS"])
 			}
-		case deletesLive(c):
+		case removesLive(c):
 			delAt = i
-		case strings.Contains(c, "set rule") && strings.Contains(c, "new"):
+		case c.op == "rename":
 			renameAt = i
+			if c.env["DBD_FW_FROM"] != pendingRuleName || c.env["DBD_FW_TO"] != ruleName {
+				t.Errorf("rename = %v", c.env)
+			}
 		}
 	}
 	if addAt < 0 || delAt < addAt || renameAt < delAt {
-		t.Fatalf("want add, delete old, rename in order; calls:\n%s", strings.Join(cs, "\n"))
+		t.Fatalf("want add, remove old, rename in order; calls: %v", *calls)
 	}
 }

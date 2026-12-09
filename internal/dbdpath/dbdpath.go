@@ -71,7 +71,7 @@ func Saved() string {
 	if err != nil {
 		return ""
 	}
-	p := strings.TrimSpace(string(data))
+	p := filepath.Clean(strings.TrimSpace(string(data)))
 	if !filepath.IsAbs(p) || !IsGameExe(p) || !isFile(p) {
 		return ""
 	}

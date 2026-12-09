@@ -8,7 +8,7 @@ import (
 
 const ruleName = "DBD Region Changer"
 
-// maxCIDRsPerRule keeps each netsh command under the command-length limit.
+// maxCIDRsPerRule keeps each rule's address list to a size the firewall accepts.
 const maxCIDRsPerRule = 200
 
 // ErrUnsupported is returned where no firewall backend exists.
