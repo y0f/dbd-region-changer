@@ -3,47 +3,68 @@
 package firewall
 
 import (
+	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
 )
 
-// liveRules lists this tool's rules as "name|program|addresses|profiles".
+// liveRules lists this tool's rules as "name|program|addresses|profiles|enabled".
 func liveRules(t *testing.T) []string {
 	t.Helper()
-	script := "(New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object { $_.Name -like 'DBD Region Changer*' } | " +
-		"ForEach-Object { $_.Name + '|' + $_.ApplicationName + '|' + $_.RemoteAddresses + '|' + $_.Profiles }"
-	out, err := exec.Command(powershellPath, "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+	var out []string
+	err := withPolicy(func(_, rules *ole.IDispatch) error {
+		return oleutil.ForEach(rules, func(v *ole.VARIANT) error {
+			defer v.Clear()
+			r := v.ToIDispatch()
+			var f []string
+			for _, p := range []string{"Name", "ApplicationName", "RemoteAddresses", "Profiles", "Enabled"} {
+				pv, err := oleutil.GetProperty(r, p)
+				if err != nil {
+					return err
+				}
+				f = append(f, fmt.Sprint(pv.Value()))
+				pv.Clear()
+			}
+			if strings.HasPrefix(f[0], ruleName) {
+				out = append(out, strings.Join(f, "|"))
+			}
+			return nil
+		})
+	})
 	if err != nil {
-		t.Fatalf("list rules: %v: %s", err, out)
+		t.Fatalf("list rules: %v", err)
 	}
-	var rules []string
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			rules = append(rules, l)
-		}
-	}
-	return rules
+	return out
 }
 
 // TestLiveFirewall changes the real firewall, so it runs only elevated with
-// DBD_FW_LIVE=1, and only when no rules of this tool exist yet.
+// DBD_FW_LIVE=1 and DBD_FW_LIVE_EXE set to an existing exe, and only when no
+// rules of this tool exist yet.
 func TestLiveFirewall(t *testing.T) {
-	if os.Getenv("DBD_FW_LIVE") != "1" {
-		t.Skip("set DBD_FW_LIVE=1 in an elevated shell")
+	program := os.Getenv("DBD_FW_LIVE_EXE")
+	if os.Getenv("DBD_FW_LIVE") != "1" || program == "" {
+		t.Skip("set DBD_FW_LIVE=1 and DBD_FW_LIVE_EXE in an elevated shell")
 	}
 	if r := liveRules(t); len(r) > 0 {
 		t.Skipf("rules already present, leaving them alone: %v", r)
 	}
 	t.Cleanup(func() { _ = Clear() })
-	program := "D:/Program Files/Epic Games/DeadByDaylight/DeadByDaylight/Binaries/EGS/DeadByDaylight-EGS-Shipping.exe"
+	if err := store.ready(); err != nil {
+		t.Fatalf("ready: %v", err)
+	}
 	ips := []string{"192.0.2.1", "2001:db8::1"}
 	for i := 0; i < maxCIDRsPerRule; i++ {
-		ips = append(ips, "198.51.100.7")
+		ips = append(ips, fmt.Sprintf("198.51.100.%d", i%250))
 	}
 	if err := Apply(program, ips); err != nil {
 		t.Fatalf("first Apply: %v", err)
+	}
+	if r := liveRules(t); len(r) != 2 {
+		t.Fatalf("want 2 rules for %d addresses, got %v", len(ips), r)
 	}
 	if err := Apply(program, []string{"203.0.113.9", "2001:db8::2"}); err != nil {
 		t.Fatalf("second Apply: %v", err)
@@ -55,14 +76,19 @@ func TestLiveFirewall(t *testing.T) {
 	if len(rules) != 2 {
 		t.Fatalf("want the swapped rule plus the added one, got %v", rules)
 	}
+	want := strings.ReplaceAll(program, "/", `\`)
 	for _, r := range rules {
 		f := strings.Split(r, "|")
-		if f[0] != ruleName || f[1] != `D:\Program Files\Epic Games\DeadByDaylight\DeadByDaylight\Binaries\EGS\DeadByDaylight-EGS-Shipping.exe` || f[3] != "2147483647" {
+		if f[0] != ruleName || !strings.EqualFold(f[1], want) || f[3] != "2147483647" || f[4] != "true" {
 			t.Errorf("rule = %q", r)
 		}
 	}
-	if !strings.Contains(rules[0]+rules[1], "2001:db8::2") {
+	if !strings.Contains(strings.Join(rules, " "), "2001:db8::2") {
 		t.Errorf("IPv6 address missing: %v", rules)
+	}
+	// A refused value must come back as a readable error, and change nothing.
+	if err := store.add(ruleName, want, []string{"not-an-address"}); err == nil || !strings.Contains(err.Error(), "parameter is incorrect") {
+		t.Errorf("bad address: %v", err)
 	}
 	if err := Clear(); err != nil {
 		t.Fatalf("Clear: %v", err)
