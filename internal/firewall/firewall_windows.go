@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,15 +16,22 @@ import (
 // Supported reports that firewall blocking is available.
 func Supported() bool { return true }
 
-// NeedsProgram reports that rules are scoped to the game exe (so its path is required).
+// NeedsProgram reports that rules are scoped to the game (so its path is required).
 func NeedsProgram() bool { return true }
 
-// RefreshSupported reports that the block can be refreshed silently (no prompt).
-func RefreshSupported() bool { return true }
+// Silent reports that changing rules asks the user nothing: the app already
+// runs as administrator.
+func Silent() bool { return true }
 
 // pendingRuleName holds a new rule set while it is being added, so the old
 // rules stay in force until the replacement is complete.
 const pendingRuleName = ruleName + " (pending)"
+
+// maxAddrsPerRule keeps each rule's address list to a size the firewall accepts.
+const maxAddrsPerRule = 200
+
+// retryDelay separates tries to add a rule. Tests shorten it.
+var retryDelay = 300 * time.Millisecond
 
 // ruleStore is the firewall's rule list. Tests replace it.
 type ruleStore interface {
@@ -39,21 +47,23 @@ type ruleStore interface {
 
 var store ruleStore = comStore{}
 
-// Apply replaces the current rules with a block of ips. The new rules are added
+// Apply replaces the current rules with ones that block programs from ips. The new rules are added
 // under a staging name first; the old rules are only deleted once every add
 // succeeded, so a failed Apply leaves the previous block in place. Requires admin.
-func Apply(program string, ips []string) error {
+func Apply(programs, ips []string) error {
 	if len(ips) == 0 {
 		return Clear()
 	}
-	program, groups, err := prepare(program, ips)
+	programs, err := prepare(programs, ips)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrNotRun, err)
 	}
-	if err := store.remove(pendingRuleName); err != nil {
-		return err
+	// Rules still pending are from a swap that was cut short, and may be all
+	// there is of the current block.
+	if err := store.rename(pendingRuleName, ruleName); err != nil {
+		return fmt.Errorf("%w: %v", ErrNotRun, err)
 	}
-	if err := addAll(pendingRuleName, program, groups); err != nil {
+	if err := addAll(pendingRuleName, programs, ips); err != nil {
 		if cleanup := store.remove(pendingRuleName); cleanup != nil {
 			return errors.Join(err, cleanup)
 		}
@@ -69,12 +79,12 @@ func Apply(program string, ips []string) error {
 
 // Add appends outbound block rules for ips WITHOUT clearing existing rules.
 // Used by the periodic refresh so the block is never momentarily lifted.
-func Add(program string, ips []string) error {
-	program, groups, err := prepare(program, ips)
+func Add(programs, ips []string) error {
+	programs, err := prepare(programs, ips)
 	if err != nil {
 		return err
 	}
-	return addAll(ruleName, program, groups)
+	return addAll(ruleName, programs, ips)
 }
 
 // Clear removes all rules this tool created.
@@ -83,52 +93,60 @@ func Clear() error {
 }
 
 // prepare checks everything a rule needs before the firewall is touched, and
-// returns the program in the form the firewall matches and ips split into
-// rules.
-func prepare(program string, ips []string) (string, [][]string, error) {
-	if program == "" {
-		return "", nil, errors.New("an absolute game executable path is required")
+// returns the programs that exist in the form the firewall matches.
+func prepare(programs, ips []string) ([]string, error) {
+	var found, missing []string
+	for _, p := range programs {
+		// A path from the file picker uses forward slashes, which the
+		// firewall does not match against the running exe.
+		p = filepath.Clean(p)
+		if fi, err := os.Stat(p); err != nil || fi.IsDir() || !filepath.IsAbs(p) {
+			missing = append(missing, p)
+			continue
+		}
+		found = append(found, p)
 	}
-	// A path from the file picker uses forward slashes, which the firewall
-	// does not match against the running exe.
-	program = filepath.Clean(program)
-	if !filepath.IsAbs(program) {
-		return "", nil, errors.New("an absolute game executable path is required")
-	}
-	if fi, err := os.Stat(program); err != nil || fi.IsDir() {
-		return "", nil, fmt.Errorf("game executable not found at %s: set the DBD path again", program)
+	if len(found) == 0 {
+		if len(missing) > 0 {
+			return nil, fmt.Errorf("game executable not found at %s: set the DBD path again", strings.Join(missing, ", "))
+		}
+		return nil, errors.New("the game executable's path is required")
 	}
 	// An empty address list means every address to the firewall, so each
-	// entry must be a real address or prefix.
+	// entry must be a real one.
 	for _, ip := range ips {
 		if _, err := netip.ParseAddr(ip); err != nil {
-			if _, err := netip.ParsePrefix(ip); err != nil {
-				return "", nil, fmt.Errorf("not an IP address: %q", ip)
-			}
+			return nil, fmt.Errorf("not an IP address: %q", ip)
 		}
 	}
 	if err := store.ready(); err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	return program, chunk(ips, maxCIDRsPerRule), nil
+	return found, nil
 }
 
-func addAll(name, program string, groups [][]string) error {
-	for _, group := range groups {
-		var err error
-		for attempt := 0; attempt < 3; attempt++ {
-			if attempt > 0 {
-				time.Sleep(300 * time.Millisecond)
+func addAll(name string, programs, ips []string) error {
+	for _, program := range programs {
+		for addrs := range slices.Chunk(ips, maxAddrsPerRule) {
+			if err := add(name, program, addrs); err != nil {
+				return err
 			}
-			if err = store.add(name, program, group); err == nil || !transient(err) {
-				break
-			}
-		}
-		if err != nil {
-			return err
 		}
 	}
 	return nil
+}
+
+// add creates one rule, trying again if the firewall's refusal can pass.
+func add(name, program string, addrs []string) (err error) {
+	for attempt := range 3 {
+		if attempt > 0 {
+			time.Sleep(retryDelay)
+		}
+		if err = store.add(name, program, addrs); err == nil || !transient(err) {
+			break
+		}
+	}
+	return err
 }
 
 // fwError is a refusal from the firewall, with its status code.

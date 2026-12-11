@@ -32,19 +32,18 @@ func Supported() bool {
 // (those IPs are GameLift-only), so no game-exe path is required.
 func NeedsProgram() bool { return false }
 
-// RefreshSupported is false on Linux: each apply needs a pkexec prompt, so a
-// silent 60s refresh is not possible.
-func RefreshSupported() bool { return false }
+// Silent is false on Linux: each change asks for a password through pkexec.
+func Silent() bool { return false }
 
 // Apply rebuilds the block chains with ips in a single elevated (pkexec) call.
 // IPv4 addresses go to iptables, IPv6 addresses to ip6tables. It returns an
 // ErrNotRun error if the script never ran, or ErrStateUnknown if cleanup failed.
-func Apply(program string, ips []string) error {
+func Apply(_, ips []string) error {
 	return pkexecScript(applyScript(ips))
 }
 
 // Add appends drops without tearing down the chains.
-func Add(program string, ips []string) error {
+func Add(_, ips []string) error {
 	return pkexecScript(onFailure("") + addScript(ips))
 }
 
@@ -68,7 +67,7 @@ func applyScript(ips []string) string {
 // command (sh exits 127 for a missing one) is never mistaken for pkexec's own
 // 126/127, which mean the prompt was refused or dismissed.
 func onFailure(cleanup string) string {
-	return "trap 'if [ $? -ne 0 ]; then set +e; " + cleanup + "exit 1; fi' EXIT; "
+	return "trap 'exit 1' HUP INT TERM; trap 'if [ $? -ne 0 ]; then set +e; " + cleanup + "exit 1; fi' EXIT; "
 }
 
 func addScript(ips []string) string {
@@ -143,7 +142,7 @@ func pkexecScript(script string) error {
 		if ee.ExitCode() == 126 || ee.ExitCode() == 127 {
 			return fmt.Errorf("pkexec iptables: %w: %s", ErrNotAuthorized, strings.TrimSpace(string(out)))
 		}
-		if ee.ExitCode() == 2 {
+		if ee.ExitCode() == 2 || ee.ExitCode() == -1 { // -1: killed
 			return fmt.Errorf("%w: %s", ErrStateUnknown, strings.TrimSpace(string(out)))
 		}
 		return fmt.Errorf("pkexec iptables failed: %v: %s", err, strings.TrimSpace(string(out)))
