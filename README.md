@@ -1,146 +1,86 @@
 <p align="center">
-  <img src="docs/img/title.png" alt="DBD Region Changer" width="520">
+  <img src="docs/img/title.png" alt="DBD Region Changer" width="620">
 </p>
 
 <p align="center">
+  <b>Choose which region Dead by Daylight matches you in.</b><br>
+  Free and open source, for Windows and Linux.
+</p>
+
+<p align="center">
+  <a href="https://github.com/y0f/dbd-region-changer/releases/latest"><img src="https://img.shields.io/github/v/release/y0f/dbd-region-changer?sort=semver&amp;color=2563eb" alt="Latest release"></a>
   <a href="https://github.com/y0f/dbd-region-changer/actions/workflows/ci.yml"><img src="https://github.com/y0f/dbd-region-changer/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/y0f/dbd-region-changer/stargazers"><img src="https://img.shields.io/github/stars/y0f/dbd-region-changer?style=flat&amp;color=2563eb" alt="GitHub stars"></a>
-  <a href="https://github.com/y0f/dbd-region-changer/blob/main/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/y0f/dbd-region-changer?label=Go%20minimum&amp;color=2563eb" alt="Go Version"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-2563eb.svg" alt="License"></a>
-  <a href="https://github.com/y0f/dbd-region-changer/releases/latest"><img src="https://img.shields.io/github/v/release/y0f/dbd-region-changer?sort=semver&amp;color=2563eb" alt="Release"></a>
-  <a href="https://github.com/y0f/dbd-region-changer/blob/main/build/Dockerfile.linux-test"><img src="https://img.shields.io/badge/Docker-Linux%20build-2563eb?logo=docker&amp;logoColor=white" alt="Docker"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-2563eb.svg" alt="License: GPLv3"></a>
 </p>
-
-# Dead by Daylight Region Changer
-
-**DBD Region Changer** is a free, open-source Dead by Daylight server region switcher for
-**Windows and Linux**. Select a preferred AWS region, compare ping-beacon latency, and apply or
-remove the region lock from one desktop window.
-
-The app blocks the discovered GameLift ping beacon addresses of other regions with firewall rules.
-On Windows the block applies only to the DBD executable; on Linux it is system-wide. No game files
-are modified. Matchmaking remains controlled by DBD, so a particular server is not guaranteed.
-
-> Close Dead by Daylight before changing regions. Launch the game after the change completes.
 
 <p align="center">
-  <img src="docs/img/preview.png" alt="DBD Region Changer with a black, grayscale and blue interface" width="620">
+  <a href="https://github.com/y0f/dbd-region-changer/releases/latest/download/dbdregion-setup-windows-amd64.exe"><b>Download for Windows</b></a>
+  &nbsp;|&nbsp;
+  <a href="https://github.com/y0f/dbd-region-changer/releases/latest/download/dbdregion-linux-amd64"><b>Download for Linux</b></a>
+  &nbsp;|&nbsp;
+  <a href="docs/GUIDE.md"><b>Guide</b></a>
 </p>
 
-## Download
+## Use
 
-**Windows:** [download the installer](https://github.com/y0f/dbd-region-changer/releases/latest/download/dbdregion-setup-windows-amd64.exe),
-run it and click through. It adds DBD Region Changer to the Start menu, and uninstalling it from
-Windows Settings also removes any region lock it left in place.
+| 1. Close the game, pick a region | 2. Click **Lock region**, start the game |
+|:---:|:---:|
+| <img src="docs/img/preview.png" alt="The app with Frankfurt picked from the list of regions" width="340"> | <img src="docs/img/locked.png" alt="The app locked to Frankfurt" width="340"> |
 
-If Windows shows *Windows protected your PC*, click **More info**, then **Run anyway**: the app
-is not code-signed.
-
-Prefer no installer? Every [release](https://github.com/y0f/dbd-region-changer/releases/latest) also
-has the plain program for Windows and Linux. Each release from 1.0.1 on ships a `SHA256SUMS` file
-to verify the download.
-
-## Windows and Linux support
-
-| Platform | Download | Requirements |
-|---|---|---|
-| Windows x64 | `dbdregion-setup-windows-amd64.exe` (installer) or `dbdregion-windows-amd64.exe` | Administrator access for Windows Firewall |
-| Linux x86-64 | `dbdregion-linux-amd64` | glibc 2.34+, X11 or XWayland, OpenGL, iptables/ip6tables, and pkexec with a polkit authentication agent |
-
-The tool runs natively on Linux. Dead by Daylight itself runs through Proton; Behaviour confirms
-[continued Steam Deck and Proton support](https://steamcommunity.com/games/381210/announcements/detail/683011656593179781).
-
-Both builds pass race tests and static analysis in [CI](https://github.com/y0f/dbd-region-changer/actions/workflows/ci.yml).
-The Linux package also passes a graphical startup check. IPv4/IPv6 firewall creation, replacement,
-and cleanup have been checked in an isolated Linux network namespace. In-game matchmaking has
-not been tested with this release.
-
-## Usage
-
-```mermaid
-flowchart LR
-    A[Close DBD] --> B[Run app]
-    B --> C[Pick region]
-    C --> D[Set Server]
-    D --> E[Launch DBD]
-    E -.->|back to normal| F[Set Default]
-```
-
-- **Windows**: accept the admin prompt. The DBD exe is found in Steam, Epic Games and Xbox app
-  installs; if it isn't, use `...` → *Set DBD path (firewall)* and pick `DeadByDaylight-*-Shipping.exe`.
-- **Linux**: `pkexec` asks for your password when the firewall changes.
-- **Set Default** removes the rules and restores normal matchmaking. Closing the app keeps the
-  block (the next start shows it again), so click Set Default before you delete the app.
-- Latency rows show endpoint measurements; TCP fallback is labeled as an estimate. These are not
-  readings from the game, and matchmaking is still controlled by DBD.
-- The beacon addresses rotate, so on Windows the block picks up
-  new ones every minute while the app is open. On Linux that would need a password prompt each
-  time, so there the block is renewed only when you click Set Server.
-
-**Regions**: found at startup. The app lists every AWS region whose GameLift beacon answers, so the
-list follows AWS. These are always listed: Hong Kong, Tokyo, Seoul, Mumbai, Singapore, Sydney,
-Canada (Central), Frankfurt, Ireland, London, Sao Paulo, N. Virginia, Ohio, N. California, Oregon.
-
-## Troubleshooting
-
-Set Server needs admin rights to add firewall rules. If it errors: accept the elevation prompt,
-make sure DBD is fully closed, and on Windows check that Controlled Folder Access or your antivirus
-isn't blocking it.
-
-If the app closes right after you start it, it saves what went wrong in a `dbdregion-crash-….log` file in
-your temp folder (`%TEMP%` on Windows, `$TMPDIR` or `/tmp` on Linux). Attach that file to an
-[issue](https://github.com/y0f/dbd-region-changer/issues).
+**Unlock** undoes it. A lock stays after you close the app.
 
 ## How it works
 
+The game pings a beacon in every region and matches you by the answers. The app's firewall rules
+let only one region answer.
+
 ```mermaid
 flowchart LR
-    DBD[DBD client] -->|UDP ping| R1[Region A beacon]
-    DBD -->|UDP ping| R2[Region B beacon]
-    DBD -->|UDP ping| R3[Chosen region beacon]
-    R1 & R2 -.blocked by firewall.-x M[Matchmaking]
-    R3 -->|only latency reported| M
+    game([Dead by Daylight]) -- ping --> fw{{Firewall}}
+    fw -- passes --> open[Frankfurt]
+    fw -. blocked .-x a[Tokyo]
+    fw -. blocked .-x b[N. Virginia]
+    fw -. blocked .-x c[every other region]
+
+    classDef on fill:#1f6feb,stroke:#1f6feb,color:#fff
+    classDef off fill:none,stroke:#8b949e,color:#8b949e
+    class open on
+    class a,b,c off
 ```
 
-DBD runs on AWS GameLift. The client pings each region's beacon (`gamelift-ping.<region>.api.aws:7770`)
-and reports the latencies to matchmaking. Each beacon name rotates through a small pool of
-addresses, so the app asks AWS's authoritative nameservers for the whole pool (public resolvers
-cache a single answer), adds DNS-over-HTTPS answers, and blocks all but your chosen region's: with Windows Firewall rules scoped to the DBD
-exe, or with iptables rules on Linux that apply to every program on the machine. Nothing is
-intercepted and no game files are touched. On Linux without iptables it falls back to a hosts-file
-redirect.
+- **No game files change**, and nothing reads or alters the game's traffic.
+- **Windows** rules apply to the game alone. **Linux** rules apply to the whole computer, to the
+  beacons only.
+- **The game has the last word.** It can still match you elsewhere.
 
-## Building
+## Regions
 
-Go 1.26.11+ and a C toolchain (the GUI uses cgo + OpenGL).
+Every AWS region with a beacon, which the app looks up when it starts. Dead by Daylight may not
+run servers in all of them. The latencies are a sample measured from Western Europe.
 
-```powershell
-# Windows (MinGW gcc on PATH). Embeds the icon and the admin manifest the app needs
-# to write firewall rules, and builds without a console window.
-./scripts/build-windows.ps1
-```
+| Region | Beacon | Latency | Region | Beacon | Latency |
+|---|---|--:|---|---|--:|
+| London | `eu-west-2` | 19 ms | Cape Town | `af-south-1` | 161 ms |
+| Frankfurt | `eu-central-1` | 23 ms | N. California | `us-west-1` | 174 ms |
+| Ireland | `eu-west-1` | 27 ms | Oregon | `us-west-2` | 178 ms |
+| Milan | `eu-south-1` | 35 ms | São Paulo | `sa-east-1` | 226 ms |
+| Paris | `eu-west-3` | 36 ms | Hong Kong | `ap-east-1` | 263 ms |
+| Spain | `eu-south-2` | 40 ms | Osaka | `ap-northeast-3` | 264 ms |
+| Stockholm | `eu-north-1` | 40 ms | Tokyo | `ap-northeast-1` | 273 ms |
+| Tel Aviv | `il-central-1` | 69 ms | Seoul | `ap-northeast-2` | 279 ms |
+| N. Virginia | `us-east-1` | 109 ms | Thailand | `ap-southeast-7` | 279 ms |
+| Ohio | `us-east-2` | 115 ms | Singapore | `ap-southeast-1` | 280 ms |
+| Canada (Central) | `ca-central-1` | 116 ms | Malaysia | `ap-southeast-5` | 292 ms |
+| Mumbai | `ap-south-1` | 145 ms | Jakarta | `ap-southeast-3` | 294 ms |
+| Mexico (Central) | `mx-central-1` | 157 ms | Sydney | `ap-southeast-2` | 314 ms |
+| Hyderabad | `ap-south-2` | 158 ms | Bahrain | `me-south-1` | no response |
 
-```bash
-# Linux (apt install gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev)
-./scripts/build-linux.sh
-```
+A beacon is `gamelift-ping.<code>.api.aws`, UDP port 7770, and echoes what it is sent.
 
-Both write to `dist/`. Tests: `bash scripts/test.sh` runs the pure-Go `internal/` tests without a
-C toolchain but skips the GUI package `ui/`; the full suite, `ui/` included, needs gcc:
-`CGO_ENABLED=1 go test -race ./...`. Linux build check from Windows (Docker): `./scripts/linux-test.ps1`.
+## More
 
-End-to-end check of the Linux lock against the live beacons, with real iptables (nftables backend)
-on an Arch base, in a throwaway container:
+[Guide](docs/GUIDE.md): install, problems, uninstall.
+[Building](docs/BUILDING.md): compile and test it.
+[Issues](https://github.com/y0f/dbd-region-changer/issues): report a bug.
 
-```bash
-docker build -f build/Dockerfile.arch-e2e -t dbd-arch-e2e .
-docker run --rm --cap-add NET_ADMIN dbd-arch-e2e
-```
-
-The README screenshot is captured from the running app with live measurements:
-`LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a go run ./scripts/preview docs/img/preview.png`.
-The capture uses a temporary profile and leaves the firewall unchanged.
-
-## License
-
-[GPL-3.0](LICENSE)
+Licensed under [GPL-3.0](LICENSE). Not affiliated with Behaviour Interactive.

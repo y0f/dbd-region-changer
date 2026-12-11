@@ -22,6 +22,7 @@ DisableProgramGroupPage=yes
 ; The app itself needs administrator rights for firewall rules, so install
 ; for all users in Program Files.
 PrivilegesRequired=admin
+UsedUserAreasWarning=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; The app's single-instance mutex: setup asks to close a running copy.
@@ -47,6 +48,10 @@ Name: "{autodesktop}\DBD Region Changer"; Filename: "{app}\dbdregion.exe"; Tasks
 
 [Run]
 Filename: "{app}\dbdregion.exe"; Description: "{cm:LaunchProgram,DBD Region Changer}"; Flags: nowait postinstall skipifsilent shellexec
+
+[UninstallDelete]
+; What the app remembers of a lock, or a reinstall would bring it back.
+Type: files; Name: "{userappdata}\dbd-region-changer\applied_region"
 
 [UninstallRun]
 ; A region lock is a pair of Windows Firewall rules that outlive the app.

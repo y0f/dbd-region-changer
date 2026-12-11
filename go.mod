@@ -1,16 +1,13 @@
 module github.com/y0f/dbd-region-changer
 
-go 1.26.11
+go 1.26.12
 
 require (
 	fyne.io/fyne/v2 v2.8.2
-	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/go-ole/go-ole v1.3.0
-	github.com/gofrs/flock v0.13.2
-	github.com/prometheus-community/pro-bing v0.9.1
-	golang.org/x/image v0.48.0
-	golang.org/x/net v0.62.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/image v0.49.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -29,7 +26,6 @@ require (
 	github.com/go-text/render v0.2.1 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/hack-pad/go-indexeddb v0.3.2 // indirect
 	github.com/hack-pad/safejs v0.1.0 // indirect
 	github.com/jeandeaual/go-locale v0.0.0-20250612000132-0ef82f21eade // indirect
@@ -43,8 +39,7 @@ require (
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/yuin/goldmark v1.8.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
 
 replace github.com/go-text/typesetting => github.com/y0f/typesetting v0.3.6-0.20261208062650-8dabd67bb94c

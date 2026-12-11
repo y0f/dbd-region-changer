@@ -1,24 +1,25 @@
 package singleinstance
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
-func TestSecondAcquireReportsRunning(t *testing.T) {
-	const name = "dbd_region_changer_test_lock"
-	a, err := Acquire(name)
-	if err != nil {
-		t.Fatal(err)
+func TestAcquire(t *testing.T) {
+	const name = "dbd-region-changer-test"
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(t.TempDir(), "new"))
+	acquire := func(want bool) func() {
+		t.Helper()
+		release, only, err := Acquire(name)
+		if err != nil || only != want {
+			t.Fatalf("only = %v, %v, want %v", only, err, want)
+		}
+		return release
 	}
-	defer a.Release()
-	if a.IsRunning() {
-		t.Fatal("first acquire should not report another instance running")
-	}
-
-	b, err := Acquire(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Release()
-	if !b.IsRunning() {
-		t.Fatal("second acquire should report an instance already running")
-	}
+	release := acquire(true)
+	acquire(false)()
+	acquire(false)() // releasing a lock it did not get changes nothing
+	release()
+	acquire(true)()
 }

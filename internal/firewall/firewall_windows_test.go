@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func useFake(t *testing.T) *fakeStore {
 	t.Helper()
 	f := &fakeStore{}
 	old := store
-	store = f
+	store, retryDelay = f, 0
 	t.Cleanup(func() { store = old })
 	return f
 }
@@ -67,7 +68,7 @@ func game(t *testing.T) string {
 func TestApplyKeepsOldRulesWhenAddFails(t *testing.T) {
 	f := useFake(t)
 	f.addErr = describe("add firewall rule", 0x80004005, "refused")
-	if err := Apply(game(t), []string{"192.0.2.1", "192.0.2.2"}); !errors.Is(err, ErrNotRun) {
+	if err := Apply([]string{game(t)}, []string{"192.0.2.1", "192.0.2.2"}); !errors.Is(err, ErrNotRun) {
 		t.Fatalf("want unchanged block, got %v", err)
 	}
 	for _, o := range f.ops {
@@ -82,14 +83,14 @@ func TestApplyKeepsOldRulesWhenAddFails(t *testing.T) {
 
 func TestApplyStagesThenSwaps(t *testing.T) {
 	f := useFake(t)
-	if err := Apply(game(t), []string{"192.0.2.1", "2001:db8::1"}); err != nil {
+	if err := Apply([]string{game(t)}, []string{"192.0.2.1", "2001:db8::1"}); err != nil {
 		t.Fatal(err)
 	}
 	var kinds []string
 	for _, o := range f.ops {
 		kinds = append(kinds, o.kind+" "+o.name)
 	}
-	want := []string{"remove " + pendingRuleName, "add " + pendingRuleName, "remove " + ruleName, "rename " + pendingRuleName}
+	want := []string{"rename " + pendingRuleName, "add " + pendingRuleName, "remove " + ruleName, "rename " + pendingRuleName}
 	if strings.Join(kinds, "|") != strings.Join(want, "|") {
 		t.Fatalf("ops = %q, want %q", kinds, want)
 	}
@@ -105,7 +106,7 @@ func TestApplyStagesThenSwaps(t *testing.T) {
 func TestApplyChecksFirewallFirst(t *testing.T) {
 	f := useFake(t)
 	f.readyErr = errors.New("Windows Firewall is turned off for the public network")
-	if err := Apply(game(t), []string{"192.0.2.1"}); !errors.Is(err, ErrNotRun) || !strings.Contains(err.Error(), "turned off") {
+	if err := Apply([]string{game(t)}, []string{"192.0.2.1"}); !errors.Is(err, ErrNotRun) || !strings.Contains(err.Error(), "turned off") {
 		t.Fatalf("Apply = %v", err)
 	}
 	if len(f.ops) != 0 {
@@ -120,7 +121,7 @@ func TestClearReportsRemoveFailure(t *testing.T) {
 	if err := Clear(); !errors.Is(err, want) {
 		t.Fatalf("Clear = %v", err)
 	}
-	if err := Apply(game(t), []string{"192.0.2.1"}); !errors.Is(err, want) {
+	if err := Apply([]string{game(t)}, []string{"192.0.2.1"}); !errors.Is(err, want) {
 		t.Fatalf("Apply = %v", err)
 	}
 }
@@ -130,25 +131,40 @@ func TestPrepareRejectsBadInput(t *testing.T) {
 	useFake(t)
 	exe := game(t)
 	for name, c := range map[string]struct {
-		program string
-		ips     []string
+		programs, ips []string
 	}{
-		"no program":       {"", []string{"192.0.2.1"}},
-		"relative program": {"game.exe", []string{"192.0.2.1"}},
-		"missing program":  {filepath.Join(t.TempDir(), "gone.exe"), []string{"192.0.2.1"}},
-		"folder program":   {t.TempDir(), []string{"192.0.2.1"}},
-		"empty address":    {exe, []string{"192.0.2.1", ""}},
-		"bad address":      {exe, []string{"192.0.2.1,192.0.2.2"}},
+		"no program":       {nil, []string{"192.0.2.1"}},
+		"relative program": {[]string{"game.exe"}, []string{"192.0.2.1"}},
+		"missing program":  {[]string{filepath.Join(t.TempDir(), "gone.exe")}, []string{"192.0.2.1"}},
+		"folder program":   {[]string{t.TempDir()}, []string{"192.0.2.1"}},
+		"empty address":    {[]string{exe}, []string{"192.0.2.1", ""}},
+		"bad address":      {[]string{exe}, []string{"192.0.2.1,192.0.2.2"}},
 	} {
-		if err := Add(c.program, c.ips); err == nil {
+		if err := Add(c.programs, c.ips); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
-		if err := Apply(c.program, c.ips); !errors.Is(err, ErrNotRun) {
+		if err := Apply(c.programs, c.ips); !errors.Is(err, ErrNotRun) {
 			t.Errorf("%s: Apply = %v, want ErrNotRun", name, err)
 		}
 	}
-	if err := Add(exe, []string{"198.51.100.0/24", "2001:db8::/32"}); err != nil {
-		t.Errorf("prefixes refused: %v", err)
+}
+
+// Every installed copy of the game is blocked, and one that was uninstalled
+// does not get in the way.
+func TestApplyBlocksEveryProgram(t *testing.T) {
+	f := useFake(t)
+	a, b := game(t), game(t)
+	if err := Apply([]string{a, filepath.Join(t.TempDir(), "gone.exe"), b}, []string{"192.0.2.1"}); err != nil {
+		t.Fatal(err)
+	}
+	var blocked []string
+	for _, o := range f.ops {
+		if o.kind == "add" {
+			blocked = append(blocked, o.program)
+		}
+	}
+	if !slices.Equal(blocked, []string{a, b}) {
+		t.Errorf("blocked %v, want %v", blocked, []string{a, b})
 	}
 }
 
@@ -156,7 +172,7 @@ func TestPrepareRejectsBadInput(t *testing.T) {
 func TestAddUsesWindowsPath(t *testing.T) {
 	f := useFake(t)
 	exe := game(t)
-	if err := Add(filepath.ToSlash(exe), []string{"192.0.2.1"}); err != nil {
+	if err := Add([]string{filepath.ToSlash(exe)}, []string{"192.0.2.1"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.ops[0].program; got != exe || strings.Contains(got, "/") {
@@ -166,15 +182,15 @@ func TestAddUsesWindowsPath(t *testing.T) {
 
 func TestAddChunksAddresses(t *testing.T) {
 	f := useFake(t)
-	ips := make([]string, maxCIDRsPerRule+1)
+	ips := make([]string, maxAddrsPerRule+1)
 	for i := range ips {
 		ips[i] = "192.0.2.1"
 	}
 	ips[len(ips)-1] = "2001:db8::1"
-	if err := Add(game(t), ips); err != nil {
+	if err := Add([]string{game(t)}, ips); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.ops) != 2 || len(f.ops[0].addrs) != maxCIDRsPerRule || f.ops[1].addrs[0] != "2001:db8::1" {
+	if len(f.ops) != 2 || len(f.ops[0].addrs) != maxAddrsPerRule || f.ops[1].addrs[0] != "2001:db8::1" {
 		t.Fatalf("ops = %d", len(f.ops))
 	}
 }
@@ -183,12 +199,12 @@ func TestAddChunksAddresses(t *testing.T) {
 func TestAddRetriesOnlyTransientFailures(t *testing.T) {
 	f := useFake(t)
 	f.addErr = describe("add firewall rule", eAccessDenied, "")
-	err := Add(game(t), []string{"192.0.2.1"})
+	err := Add([]string{game(t)}, []string{"192.0.2.1"})
 	if len(f.ops) != 1 || err == nil || !strings.Contains(err.Error(), "administrator") {
 		t.Fatalf("ops = %d, err = %v", len(f.ops), err)
 	}
 	f.ops, f.addErr = nil, describe("add firewall rule", 0x80004005, "")
-	if err := Add(game(t), []string{"192.0.2.1"}); err == nil || len(f.ops) != 3 {
+	if err := Add([]string{game(t)}, []string{"192.0.2.1"}); err == nil || len(f.ops) != 3 {
 		t.Fatalf("ops = %d, err = %v", len(f.ops), err)
 	}
 }

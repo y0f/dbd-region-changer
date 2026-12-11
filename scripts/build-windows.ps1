@@ -19,14 +19,14 @@ if ($LASTEXITCODE -ne 0) { $tag = "" }
 $ErrorActionPreference = "Stop"
 $ldflags = "-s -w -H windowsgui"
 $verArgs = @()
-# Only tags both version.Parse and the updater accept (pinned by
-# internal/updater/buildtag_test.go); an unparsable tag would silently ship the
+# Only tags release.Parse accepts (pinned by
+# internal/release/release_test.go); an unparsable tag would silently ship the
 # fallback version or never be offered as an update, so refuse to build.
 # [0-9], not \d: .NET's \d also matches non-ASCII digits.
 if ($tag -cmatch '^v?([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?:[.-]?(?:dev|a|b|rc)[0-9]{0,9})?$') {
     $patch = if ($Matches[3]) { $Matches[3] } else { "0" }
     $ver = "$($Matches[1]).$($Matches[2]).$patch"
-    $ldflags += " -X github.com/y0f/dbd-region-changer/internal/version.tag=$tag"
+    $ldflags += " -X github.com/y0f/dbd-region-changer/internal/release.tag=$tag"
     $verArgs = @(
         "-ver-major=$($Matches[1])", "-ver-minor=$($Matches[2])", "-ver-patch=$patch",
         "-product-ver-major=$($Matches[1])", "-product-ver-minor=$($Matches[2])", "-product-ver-patch=$patch",
@@ -44,7 +44,7 @@ $env:CGO_ENABLED = "1"
 New-Item -ItemType Directory -Force -Path dist | Out-Null
 Invoke-Native go build -ldflags $ldflags -trimpath -o dist/dbdregion.exe ./cmd/dbd
 
-# SHA256 checksum (parity with the original build.bat).
+# SHA256 checksum.
 $hash = (Get-FileHash dist/dbdregion.exe -Algorithm SHA256).Hash
 Set-Content -Path dist/dbdregion.exe_sha256checksum.txt -Value $hash -Encoding utf8
 Write-Host "Built dist/dbdregion.exe  SHA256=$hash"

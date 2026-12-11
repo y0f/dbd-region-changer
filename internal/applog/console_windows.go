@@ -1,25 +1,20 @@
-//go:build windows
-
 package applog
 
 import (
+	"io"
 	"os"
 
 	"golang.org/x/sys/windows"
 )
 
-var (
-	kernel32         = windows.NewLazySystemDLL("kernel32.dll")
-	procAllocConsole = kernel32.NewProc("AllocConsole")
-)
-
-// openConsole allocates a console for the (GUI) process and reattaches stderr
-// so debug logs are visible.
-func openConsole() {
-	if r, _, _ := procAllocConsole.Call(); r == 0 {
-		return
+// openConsole opens a console window, which a windowed program starts
+// without. Started from one, it uses that.
+func openConsole() io.Writer {
+	alloc := windows.NewLazySystemDLL("kernel32.dll").NewProc("AllocConsole")
+	_, _, _ = alloc.Call() // fails if there is one already
+	console, err := os.OpenFile("CONOUT$", os.O_RDWR, 0)
+	if err != nil {
+		return io.Discard
 	}
-	if h, err := windows.GetStdHandle(windows.STD_ERROR_HANDLE); err == nil && h != 0 {
-		os.Stderr = os.NewFile(uintptr(h), "CONOUT$")
-	}
+	return console
 }

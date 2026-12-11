@@ -57,19 +57,19 @@ func TestLiveFirewall(t *testing.T) {
 		t.Fatalf("ready: %v", err)
 	}
 	ips := []string{"192.0.2.1", "2001:db8::1"}
-	for i := 0; i < maxCIDRsPerRule; i++ {
+	for i := 0; i < maxAddrsPerRule; i++ {
 		ips = append(ips, fmt.Sprintf("198.51.100.%d", i%250))
 	}
-	if err := Apply(program, ips); err != nil {
+	if err := Apply([]string{program}, ips); err != nil {
 		t.Fatalf("first Apply: %v", err)
 	}
 	if r := liveRules(t); len(r) != 2 {
 		t.Fatalf("want 2 rules for %d addresses, got %v", len(ips), r)
 	}
-	if err := Apply(program, []string{"203.0.113.9", "2001:db8::2"}); err != nil {
+	if err := Apply([]string{program}, []string{"203.0.113.9", "2001:db8::2"}); err != nil {
 		t.Fatalf("second Apply: %v", err)
 	}
-	if err := Add(program, []string{"203.0.113.10"}); err != nil {
+	if err := Add([]string{program}, []string{"203.0.113.10"}); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	rules := liveRules(t)
