@@ -55,25 +55,34 @@ flowchart LR
 
 ## Regions
 
-Every AWS region with a beacon, which the app looks up when it starts. Dead by Daylight may not
-run servers in all of them. The latencies are a sample measured from Western Europe.
+Dead by Daylight has servers in the 🟢 regions, but not in the 🔴 ones. London and Ohio come and go.
+
+Sources: [Dead by Queue](https://www.deadbyqueue.com/) (live status),
+[PingAim](https://pingaim.com/games/dead-by-daylight/servers/),
+[Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3295619803).
+
+Latencies are a sample from Western Europe.
+
+<div align="center">
 
 | Region | Beacon | Latency | Region | Beacon | Latency |
 |---|---|--:|---|---|--:|
-| London | `eu-west-2` | 19 ms | Cape Town | `af-south-1` | 161 ms |
-| Frankfurt | `eu-central-1` | 23 ms | N. California | `us-west-1` | 174 ms |
-| Ireland | `eu-west-1` | 27 ms | Oregon | `us-west-2` | 178 ms |
-| Milan | `eu-south-1` | 35 ms | São Paulo | `sa-east-1` | 226 ms |
-| Paris | `eu-west-3` | 36 ms | Hong Kong | `ap-east-1` | 263 ms |
-| Spain | `eu-south-2` | 40 ms | Osaka | `ap-northeast-3` | 264 ms |
-| Stockholm | `eu-north-1` | 40 ms | Tokyo | `ap-northeast-1` | 273 ms |
-| Tel Aviv | `il-central-1` | 69 ms | Seoul | `ap-northeast-2` | 279 ms |
-| N. Virginia | `us-east-1` | 109 ms | Thailand | `ap-southeast-7` | 279 ms |
-| Ohio | `us-east-2` | 115 ms | Singapore | `ap-southeast-1` | 280 ms |
-| Canada (Central) | `ca-central-1` | 116 ms | Malaysia | `ap-southeast-5` | 292 ms |
-| Mumbai | `ap-south-1` | 145 ms | Jakarta | `ap-southeast-3` | 294 ms |
-| Mexico (Central) | `mx-central-1` | 157 ms | Sydney | `ap-southeast-2` | 314 ms |
-| Hyderabad | `ap-south-2` | 158 ms | Bahrain | `me-south-1` | no response |
+| 🟢 London | `eu-west-2` | 19 ms | 🔴 Cape Town | `af-south-1` | 161 ms |
+| 🟢 Frankfurt | `eu-central-1` | 23 ms | 🟢 N. California | `us-west-1` | 174 ms |
+| 🟢 Ireland | `eu-west-1` | 27 ms | 🟢 Oregon | `us-west-2` | 178 ms |
+| 🔴 Milan | `eu-south-1` | 35 ms | 🟢 São Paulo | `sa-east-1` | 226 ms |
+| 🔴 Paris | `eu-west-3` | 36 ms | 🟢 Hong Kong | `ap-east-1` | 263 ms |
+| 🔴 Spain | `eu-south-2` | 40 ms | 🔴 Osaka | `ap-northeast-3` | 264 ms |
+| 🔴 Stockholm | `eu-north-1` | 40 ms | 🟢 Tokyo | `ap-northeast-1` | 273 ms |
+| 🔴 Tel Aviv | `il-central-1` | 69 ms | 🟢 Seoul | `ap-northeast-2` | 279 ms |
+| 🟢 N. Virginia | `us-east-1` | 109 ms | 🔴 Thailand | `ap-southeast-7` | 279 ms |
+| 🟢 Ohio | `us-east-2` | 115 ms | 🟢 Singapore | `ap-southeast-1` | 280 ms |
+| 🟢 Canada (Central) | `ca-central-1` | 116 ms | 🔴 Malaysia | `ap-southeast-5` | 292 ms |
+| 🟢 Mumbai | `ap-south-1` | 145 ms | 🔴 Jakarta | `ap-southeast-3` | 294 ms |
+| 🔴 Mexico (Central) | `mx-central-1` | 157 ms | 🟢 Sydney | `ap-southeast-2` | 314 ms |
+| 🔴 Hyderabad | `ap-south-2` | 158 ms | 🔴 Bahrain | `me-south-1` | no response |
+
+</div>
 
 A beacon is `gamelift-ping.<code>.api.aws`, UDP port 7770, and echoes what it is sent.
 
