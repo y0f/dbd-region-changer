@@ -158,3 +158,17 @@ func TestAuthorityGivesUp(t *testing.T) {
 		t.Errorf("never tried again: %v", err)
 	}
 }
+
+// Lookups cut short by their caller say nothing about the nameservers.
+func TestAuthorityCancelledIsNotSilent(t *testing.T) {
+	a := testAuthority(udpServer(t).LocalAddr().String())
+	a.timeout = time.Minute
+	for range maxSilent {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		_, _ = a.lookup(ctx, beaconHost, 1)
+		cancel()
+	}
+	if n := a.silent.Load(); n != 0 {
+		t.Errorf("%d nameservers taken for silent", n)
+	}
+}

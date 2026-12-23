@@ -140,6 +140,7 @@ func (a *authority) ask(ctx context.Context, server string, questions []dnsmessa
 	if a.silent.Load() >= maxSilent && time.Since(time.Unix(a.silentAt.Load(), 0)) < silentFor {
 		return nil, questions, errBlocked
 	}
+	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "udp", server)
@@ -175,8 +176,10 @@ func (a *authority) ask(ctx context.Context, server string, questions []dnsmessa
 
 		n, err := conn.Read(buf)
 		if err != nil {
-			a.silent.Add(1)
-			a.silentAt.Store(time.Now().Unix())
+			if caller.Err() == nil { // else it was not given the time
+				a.silent.Add(1)
+				a.silentAt.Store(time.Now().Unix())
+			}
 			return ips, left(), err
 		}
 		var resp dnsmessage.Message
