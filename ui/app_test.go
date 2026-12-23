@@ -3,16 +3,20 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/y0f/dbd-region-changer/internal/applog"
+	"github.com/y0f/dbd-region-changer/internal/game"
 	"github.com/y0f/dbd-region-changer/internal/gamelift"
 	"github.com/y0f/dbd-region-changer/internal/lock"
 	"github.com/y0f/dbd-region-changer/internal/release"
@@ -274,5 +278,42 @@ func TestRegionRow(t *testing.T) {
 		if row.name.Text != ireland.Name || row.latency.Text != c.latency || row.note.Text != c.note || bars != c.bars {
 			t.Errorf("%+v shown as %q, %q, %q, %d bars", c.l, row.name.Text, row.latency.Text, row.note.Text, bars)
 		}
+	}
+}
+
+// Windows does not let anyone read the Xbox app's copy.
+func TestPickUnreadableGame(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a file that cannot be read")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("HOME", dir) // where the dialog opens
+	t.Chdir(dir)
+	exe := filepath.Join(dir, "DeadByDaylight-WinGDK-Shipping.exe")
+	if err := os.WriteFile(exe, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	l := &fakeLock{state: lock.State{Region: seoul.Code}}
+	a := testApp(t, l)
+	a.win.Resize(fyne.NewSize(900, 700))
+	a.pickGame()
+	var open *widget.Button
+	for _, o := range test.LaidOutObjects(a.win.Canvas().Overlays().Top()) {
+		if b, ok := o.(*widget.Button); ok && b.Text == "Open" {
+			open = b
+		}
+		if fmt.Sprintf("%T", o) != "*dialog.fileDialogItem" {
+			continue
+		}
+		for _, name := range test.LaidOutObjects(o) {
+			if l, ok := name.(*widget.Label); ok && strings.HasPrefix(l.Text, "DeadByDaylight") {
+				o.(fyne.Tappable).Tapped(&fyne.PointEvent{})
+			}
+		}
+	}
+	test.Tap(open)
+	if got := game.Find(); len(got) != 1 || got[0] != exe || l.sets != 1 {
+		t.Errorf("found %v, %d sets, dialog %q", got, l.sets, dialogText(a))
 	}
 }

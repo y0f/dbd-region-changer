@@ -3,7 +3,9 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"time"
 
@@ -270,6 +272,12 @@ func (a *App) exit() {
 
 func (a *App) pickGame() {
 	d := dialog.NewFileOpen(func(f fyne.URIReadCloser, err error) {
+		// The dialog opens the file, but only its path is needed: Windows lets
+		// no one read the Xbox app's copy.
+		if denied := (*fs.PathError)(nil); errors.As(err, &denied) {
+			a.setGame(denied.Path)
+			return
+		}
 		if err != nil {
 			a.showError(err)
 			return
