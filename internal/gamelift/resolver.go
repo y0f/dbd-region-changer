@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	// A beacon has two addresses per family and each authoritative answer is
-	// a random one of them, so 16 draws miss one with a chance of 3e-5.
-	poolRounds = 16
+	// A beacon has three addresses per family and each authoritative answer is
+	// a random one of them, so 24 draws miss one with a chance of 2e-4.
+	poolRounds = 24
 	// quickRounds finds an address of each family, if maybe not every one.
 	// Two, so that one dead nameserver does not matter.
 	quickRounds = 2

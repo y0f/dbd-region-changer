@@ -16,8 +16,8 @@ import (
 
 const beaconHost = "gamelift-ping.eu-central-1.api.aws"
 
-// Beacons have two addresses per family.
-var beaconPool = []string{"192.0.2.10", "192.0.2.20", "2001:db8::10", "2001:db8::20"}
+// Beacons have three addresses per family.
+var beaconPool = []string{"192.0.2.10", "192.0.2.20", "192.0.2.30", "2001:db8::10", "2001:db8::20", "2001:db8::30"}
 
 func udpServer(t *testing.T) net.PacketConn {
 	t.Helper()
@@ -49,13 +49,13 @@ func nameserver(t *testing.T, rcode dnsmessage.RCode) string {
 				Questions: q.Questions,
 			}
 			hdr := dnsmessage.ResourceHeader{Name: q.Questions[0].Name, Type: q.Questions[0].Type, Class: dnsmessage.ClassINET}
-			i := rand.IntN(2)
+			i := rand.IntN(3)
 			switch hdr.Type {
 			case dnsmessage.TypeA:
 				ip := netip.MustParseAddr(beaconPool[i])
 				resp.Answers = []dnsmessage.Resource{{Header: hdr, Body: &dnsmessage.AResource{A: ip.As4()}}}
 			case dnsmessage.TypeAAAA:
-				ip := netip.MustParseAddr(beaconPool[2+i])
+				ip := netip.MustParseAddr(beaconPool[3+i])
 				resp.Answers = []dnsmessage.Resource{{Header: hdr, Body: &dnsmessage.AAAAResource{AAAA: ip.As16()}}}
 			}
 			out, err := resp.Pack()
