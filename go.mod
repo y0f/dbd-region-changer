@@ -42,4 +42,4 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 )
 
-replace github.com/go-text/typesetting => github.com/y0f/typesetting v0.3.6-0.20261208062650-8dabd67bb94c
+replace github.com/go-text/typesetting => github.com/y0f/typesetting v0.3.7
