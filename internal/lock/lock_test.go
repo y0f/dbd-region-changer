@@ -550,3 +550,30 @@ func TestRefreshAddsNewGame(t *testing.T) {
 		t.Errorf("%d adds, blocked %v, want %v", f.fw.adds, f.fw.blocked, want)
 	}
 }
+
+// Locking to the same region again can draw only the address it has, which is
+// no reason for IPv6. A new address is still followed.
+func TestRedirectAgainKeepsIPv4(t *testing.T) {
+	f := setup(t)
+	f.fw.unsupported = true
+	for _, c := range []struct {
+		ips  []string
+		want string
+	}{
+		{[]string{"192.0.2.1", "2001:db8::1"}, "192.0.2.1 "},
+		{[]string{"192.0.2.1", "2001:db8::1"}, "192.0.2.1 "},
+		{[]string{"192.0.2.1", "192.0.2.11", "2001:db8::1"}, "192.0.2.11 "},
+	} {
+		f.dns.ips[ireland] = c.ips
+		if err := f.Set(f.ctx, ireland); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.hostsText(t); strings.Count(got, c.want) != 3 {
+			t.Errorf("%v: hosts file = %q, want %q for every region", c.ips, got, c.want)
+		}
+	}
+	f.dns.ips[ireland] = []string{"192.0.2.11"} // offline: only the redirect answers
+	if err := f.Set(f.ctx, ireland); err == nil {
+		t.Error("offline: no error")
+	}
+}

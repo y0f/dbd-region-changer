@@ -27,11 +27,15 @@ func (m *Manager) redirect(ctx context.Context, code string) error {
 	if err != nil {
 		m.log.Warn("hosts file unreadable", "err", err)
 	}
-	ips = slices.DeleteFunc(ips, func(ip string) bool {
+	fresh := slices.DeleteFunc(slices.Clone(ips), func(ip string) bool {
 		return slices.Contains(current, hosts.Entry{IP: ip, Name: chosen.Beacon()})
 	})
-	if len(ips) == 0 {
+	if len(fresh) == 0 {
 		return errors.New("could not look up the region's servers, so nothing was changed. Check your connection, or use Unlock first")
+	}
+	// Locking to the same region again can draw only the IPv4 it has.
+	if slices.ContainsFunc(fresh, isIPv4) || m.redirected().Region != code {
+		ips = fresh
 	}
 	// Hosts entries replace both families, so one address is enough. IPv4
 	// works everywhere.
