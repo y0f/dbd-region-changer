@@ -23,6 +23,9 @@ const (
 	// The grace is how long the other sources get once one has answered.
 	poolGrace  = 8 * time.Second
 	quickGrace = time.Second
+	// lastCall is how long the sources get to hand over what they have after
+	// that. Not all of them stop when told to.
+	lastCall = 200 * time.Millisecond
 )
 
 // source looks up host's addresses. A source that samples draws rounds times.
@@ -80,11 +83,13 @@ func (r *Resolver) resolve(ctx context.Context, host string, rounds int, grace t
 
 	var ips []string
 	var errs []error
-	var enough <-chan time.Time
+	var enough, late <-chan time.Time
+	done := ctx.Done()
 collect:
-	for range r.sources {
+	for got := 0; got < len(r.sources); {
 		select {
 		case a := <-answers:
+			got++
 			if a.err != nil {
 				errs = append(errs, a.err)
 			}
@@ -93,9 +98,11 @@ collect:
 				enough = time.After(grace)
 			}
 		case <-enough:
-			break collect
-		case <-ctx.Done():
+			cancel()
+		case <-done:
 			errs = append(errs, ctx.Err())
+			done, late = nil, time.After(lastCall)
+		case <-late:
 			break collect
 		}
 	}

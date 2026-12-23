@@ -86,3 +86,35 @@ func TestDoH(t *testing.T) {
 		t.Errorf("got %v from a broken provider", got)
 	}
 }
+
+// What a source found before it was stopped counts.
+func TestResolverKeepsPartialAnswers(t *testing.T) {
+	partial := func(ctx context.Context, _ string, _ int) ([]string, error) {
+		<-ctx.Done() // like authority.lookup, returns what it has
+		return []string{"192.0.2.2"}, nil
+	}
+	for name, r := range map[string]*Resolver{
+		"grace over": testResolver(answers("192.0.2.1"), partial),
+		"timeout":    testResolver(hangs, partial),
+	} {
+		got, err := r.Pool(context.Background(), "host")
+		if err != nil || !slices.Contains(got, "192.0.2.2") {
+			t.Errorf("%s: got %v, %v", name, got, err)
+		}
+	}
+}
+
+// Windows looks nameservers up with a call that no context ends.
+func TestResolverOutrunsDeafSource(t *testing.T) {
+	deaf := func(context.Context, string, int) ([]string, error) {
+		time.Sleep(3 * time.Second)
+		return nil, nil
+	}
+	start := time.Now()
+	if got, err := testResolver(deaf, answers("192.0.2.1")).Pool(context.Background(), "host"); err != nil || len(got) != 1 {
+		t.Errorf("got %v, %v", got, err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("took %v", d)
+	}
+}
