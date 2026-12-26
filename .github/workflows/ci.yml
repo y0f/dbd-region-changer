@@ -61,7 +61,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Set up MinGW (gcc for CGO)
-        uses: egor-tensin/setup-mingw@v2
+        uses: egor-tensin/setup-mingw@v3
         with:
           platform: x64
           static: 0
