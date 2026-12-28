@@ -3,7 +3,7 @@ module github.com/y0f/dbd-region-changer
 go 1.26.12
 
 require (
-	fyne.io/fyne/v2 v2.8.4
+	fyne.io/fyne/v2 v2.8.5
 	github.com/go-ole/go-ole v1.3.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
